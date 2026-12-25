@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Analyse SMC / ICT</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #131a26;
+      --border: #243044;
+      --text: #e6edf7;
+      --muted: #93a4bc;
+      --bull: #16a34a;
+      --bear: #dc2626;
+      --range: #d97706;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 14px;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    .topbar {
+      display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px;
+    }
+    .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    select, input, button {
+      background: #0d131d; color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; font-size: 14px;
+    }
+    button { cursor: pointer; background: #1d4ed8; border-color: #2563eb; font-weight: 600; }
+    .badge { padding: 6px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+    .bull { background: rgba(22,163,74,.2); color: #4ade80; border: 1px solid #16a34a; }
+    .bear { background: rgba(220,38,38,.2); color: #f87171; border: 1px solid #dc2626; }
+    .range { background: rgba(217,119,6,.2); color: #fbbf24; border: 1px solid #d97706; }
+    .card {
+      margin-top: 12px; background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 12px;
+    }
+    canvas { width: 100%; height: 390px; display: block; background: #090d14; border-radius: 8px; }
+    .plan { margin-top: 10px; font-size: 14px; line-height: 1.5; color: var(--text); }
+    .muted { color: var(--muted); font-size: 12px; }
+    .lock {
+      position: fixed; inset: 0; background: rgba(7,10,16,.94); display: none;
+      align-items: center; justify-content: center; padding: 16px; z-index: 50;
+    }
+    .lock.show { display: flex; }
+    .lock-box {
+      width: 100%; max-width: 420px; background: var(--panel); border: 1px solid var(--border);
+      border-radius: 14px; padding: 18px; display: grid; gap: 10px;
+    }
+    .row { display: flex; gap: 8px; }
+    .row > * { flex: 1; }
+    a.btn {
+      display: inline-block; text-align: center; text-decoration: none;
+      background: #0f766e; color: #fff; padding: 9px 12px; border-radius: 8px; font-weight: 600;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="topbar">
+      <div>
+        <strong id="appTitle">Analyse SMC / ICT</strong>
+        <div class="muted" id="trialInfo">Essai 7j en cours</div>
+      </div>
+      <div class="controls">
+        <select id="market">
+          <option value="XAUUSD">XAUUSD</option>
+          <option value="XAGUSD">XAGUSD</option>
+          <option value="BTCUSD">BTCUSD</option>
+          <option value="EURUSD">EURUSD</option>
+          <option value="GBPUSD">GBPUSD</option>
+          <option value="DXY">DXY</option>
+          <option value="V75_1S">Volatility 75 (1s)</option>
+        </select>
+        <select id="ltf">
+          <option value="M5" selected>Entrée: M5</option>
+          <option value="M15">Entrée: M15</option>
+          <option value="M30">Entrée: M30</option>
+          <option value="H1">Entrée: H1</option>
+          <option value="H4">Entrée: H4</option>
+        </select>
+        <button id="refreshBtn" type="button">Analyser</button>
+        <span id="biasBadge" class="badge range">EN ATTENTE</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <canvas id="chart" width="920" height="390"></canvas>
+      <div id="planText" class="plan">Chargement...</div>
+    </div>
+  </div>
+
+  <div id="lockModal" class="lock">
+    <div class="lock-box">
+      <strong>Essai 7 jours terminé</strong>
+      <div class="muted">Entre ton code d'accès (2 semaines, mensuel ou annuel) pour continuer.</div>
+      <input id="accessCode" type="text" placeholder="Code d'accès" />
+      <div class="row">
+        <button id="verifyBtn" type="button">Activer</button>
+        <a id="payLink" class="btn" href="#" target="_blank" rel="noopener">Payer</a>
+      </div>
+      <div id="lockMsg" class="muted"></div>
+    </div>
+  </div>
+
+  <script src="./config.js"></script>
+  <script>
+    const CFG = Object.assign({
+      appName: "Analyse SMC / ICT",
+      trialDays: 7,
+      requireVolume: false,
+      verifyEndpoint: "",
+      paymentUrl: ""
+    }, window.APP_CONFIG || {});
+
+    document.getElementById("appTitle").textContent = CFG.appName;
+    if (CFG.paymentUrl) document.getElementById("payLink").href = CFG.paymentUrl;
+
+    const TRIAL_KEY = "smc_trial_start_v1";
+    const SUB_KEY = "smc_sub_token_v1";
+
+    function checkAccess() {
+      const sub = localStorage.getItem(SUB_KEY);
+      if (sub) {
+        document.getElementById("trialInfo").textContent = "Abonnement actif";
+        document.getElementById("lockModal").classList.remove("show");
+        return true;
+      }
+      let start = Number(localStorage.getItem(TRIAL_KEY) || 0);
+      if (!start) {
+        start = Date.now();
+        localStorage.setItem(TRIAL_KEY, String(start));
+      }
+      const elapsedDays = (Date.now() - start) / 86400000;
+      const left = Math.ceil(CFG.trialDays - elapsedDays);
+      if (left > 0) {
+        document.getElementById("trialInfo").textContent = `Essai gratuit : ${left}j restant(s)`;
+        document.getElementById("lockModal").classList.remove("show");
+        return true;
+      }
+      document.getElementById("trialInfo").textContent = "Essai expiré";
+      document.getElementById("lockModal").classList.add("show");
+      return false;
+    }
+
+    document.getElementById("verifyBtn").addEventListener("click", async () => {
+      const code = document.getElementById("accessCode").value.trim();
+      const msg = document.getElementById("lockMsg");
+      if (!code) { msg.textContent = "Saisis un code."; return; }
+      if (!CFG.verifyEndpoint) { msg.textContent = "Endpoint non configuré dans config.js."; return; }
+      msg.textContent = "Vérification...";
+      try {
+        const res = await fetch(`${CFG.verifyEndpoint}?code=${encodeURIComponent(code)}`);
+        const data = await res.json();
+        if (data && data.valid) {
+          localStorage.setItem(SUB_KEY, JSON.stringify({ code, plan: data.plan || "actif", exp: data.exp || "" }));
+          checkAccess();
+          analyze();
+        } else {
+          msg.textContent = data?.message || "Code invalide ou expiré.";
+        }
+      } catch (e) {
+        msg.textContent = "Erreur réseau lors de la vérification.";
+      }
+    });
+
+    const marketEl = document.getElementById("market");
+    const ltfEl = document.getElementById("ltf");
+    const canvas = document.getElementById("chart");
+    const ctx = canvas.getContext("2d");
+
+    function seededRand(seed) {
+      let s = seed % 2147483647;
+      if (s <= 0) s += 2147483646;
+      return () => (s = (s * 16807) % 2147483647) / 2147483647;
+    }
+
+    function buildCandles(symbol, tf, count) {
+      const bases = {
+        XAUUSD: 2650, XAGUSD: 31.5, BTCUSD: 96000,
+        EURUSD: 1.045, GBPUSD: 1.255, DXY: 108.1, V75_1S: 412000
+      };
+      const stepSec =
+        tf === "M5" ? 300 :
+        tf === "M15" ? 900 :
+        tf === "M30" ? 1800 :
+        tf === "H1" ? 3600 : 14400;
+      const bucket = Math.floor(Date.now() / (stepSec * 1000));
+      const hash = [...(symbol + tf)].reduce((a, c) => a + c.charCodeAt(0) * 31, bucket % 10000);
+      const rand = seededRand(hash);
+      let price = bases[symbol] || 100;
+      const volScale = price * (symbol === "BTCUSD" ? 0.004 : 0.0018);
+      const out = [];
+      for (let i = 0; i < count; i++) {
+        const open = price;
+        const drift = (rand() - 0.49) * volScale;
+        const close = Math.max(0.0001, open + drift);
+        const high = Math.max(open, close) + rand() * volScale * 0.7;
+        const low = Math.max(0.0001, Math.min(open, close) - rand() * volScale * 0.7);
+        const volume = Math.round(100 + rand() * 900);
+        out.push({ time: bucket - (count - i), open, high, low, close, volume });
+        price = close;
+      }
+      return out;
+    }
+
+    function calcMA(values, period) {
+      if (values.length < period) return values.at(-1);
+      const slice = values.slice(-period);
+      return slice.reduce((a, b) => a + b, 0) / slice.length;
+    }
+
+    function calcPOC(candles, bins = 36) {
+      const min = Math.min(...candles.map(c => c.low));
+      const max = Math.max(...candles.map(c => c.high));
+      const step = Math.max((max - min) / bins, 1e-9);
+      const hist = new Array(bins).fill(0);
+      for (const c of candles) {
+        const mid = (c.high + c.low) / 2;
+        const idx = Math.min(bins - 1, Math.max(0, Math.floor((mid - min) / step)));
+        hist[idx] += c.volume || 1;
+      }
+      let best = 0;
+      for (let i = 1; i < bins; i++) if (hist[i] > hist[best]) best = i;
+      return min + (best + 0.5) * step;
+    }
+
+    function detectSMC(candles) {
+      const lookback = 3;
+      const swingsHigh = [];
+      const swingsLow = [];
+      for (let i = lookback; i < candles.length - lookback; i++) {
+        const c = candles[i];
+        const isH = candles.slice(i - lookback, i + lookback + 1).every((x, k) => k === lookback || x.high <= c.high);
+        const isL = candles.slice(i - lookback, i + lookback + 1).every((x, k) => k === lookback || x.low >= c.low);
+        if (isH) swingsHigh.push({ index: i, price: c.high });
+        if (isL) swingsLow.push({ index: i, price: c.low });
+      }
+      const last = candles.at(-1);
+      const prev = candles.at(-2);
+      const lastSH = swingsHigh.at(-1)?.price ?? last.high;
+      const lastSL = swingsLow.at(-1)?.price ?? last.low;
+      const sweptHigh = prev.high > lastSH && prev.close < lastSH;
+      const sweptLow = prev.low < lastSL && prev.close > lastSL;
+
+      let fvg = null, ifvg = null;
+      for (let i = candles.length - 3; i >= 2; i--) {
+        const c0 = candles[i - 1], c2 = candles[i + 1];
+        if (c2.low > c0.high) {
+          const zone = { type: "BULL_FVG", low: c0.high, high: c2.low, mid: (c0.high + c2.low) / 2 };
+          const brokenDown = candles.slice(i + 2).some(x => x.close < zone.low);
+          if (brokenDown && !ifvg) ifvg = { type: "BEAR_IFVG", low: zone.low, high: zone.high, mid: zone.mid };
+          else if (!brokenDown && !fvg) fvg = zone;
+        }
+        if (c2.high < c0.low) {
+          const zone = { type: "BEAR_FVG", low: c2.high, high: c0.low, mid: (c2.high + c0.low) / 2 };
+          const brokenUp = candles.slice(i + 2).some(x => x.close > zone.high);
+          if (brokenUp && !ifvg) ifvg = { type: "BULL_IFVG", low: zone.low, high: zone.high, mid: zone.mid };
+          else if (!brokenUp && !fvg) fvg = zone;
+        }
+        if (fvg && ifvg) break;
+      }
+
+      let ob = null, breaker = null;
+      for (let i = candles.length - 4; i >= 2; i--) {
+        const cur = candles[i], nxt = candles[i + 1], after = candles.slice(i + 2);
+        if (cur.close < cur.open && nxt.close > cur.high) {
+          const brokenDown = after.some(x => x.close < cur.low);
+          if (brokenDown && !breaker) breaker = { type: "BEAR_BB", price: (cur.low + cur.high) / 2, invalid: cur.high };
+          else if (!brokenDown && !ob) ob = { type: "BULL_OB", price: (cur.low + cur.high) / 2, invalid: cur.low };
+        }
+        if (cur.close > cur.open && nxt.close < cur.low) {
+          const brokenUp = after.some(x => x.close > cur.high);
+          if (brokenUp && !breaker) breaker = { type: "BULL_BB", price: (cur.low + cur.high) / 2, invalid: cur.low };
+          else if (!brokenUp && !ob) ob = { type: "BEAR_OB", price: (cur.low + cur.high) / 2, invalid: cur.high };
+        }
+        if (ob && breaker) break;
+      }
+
+      let structure = "RANGE";
+      if (last.close > lastSH) structure = "BOS_BULL";
+      else if (last.close < lastSL) structure = "BOS_BEAR";
+      else if (sweptLow) structure = "CHOCH_BULL";
+      else if (sweptHigh) structure = "CHOCH_BEAR";
+
+      return { lastSH, lastSL, sweptHigh, sweptLow, fvg, ifvg, ob, breaker, structure };
+    }
+
+    function detectThreeCandlePattern(candles, requireVolume = false) {
+      if (!candles || candles.length < 4) return { pattern: "NONE", side: null, label: "3 bougies: attente" };
+      const c1 = candles[candles.length - 3], c2 = candles[candles.length - 2], c3 = candles[candles.length - 1];
+      const range2 = Math.max(c2.high - c2.low, 1e-9);
+      const body1 = Math.abs(c1.close - c1.open), body2 = Math.abs(c2.close - c2.open), body3 = Math.abs(c3.close - c3.open);
+      const avgVol = (c1.volume + c2.volume + c3.volume) / 3 || 1;
+      const volOk = !requireVolume || (c1.volume >= avgVol * 0.85 || c3.volume >= avgVol * 1.0);
+      const isHesitation = body2 <= range2 * 0.35 && body2 <= body1 * 0.55;
+      const c1Mid = (c1.open + c1.close) / 2;
+
+      if (c1.close > c1.open && isHesitation && c3.close < c3.open && c3.close <= c1Mid && body3 >= body2 * 1.2 && volOk) {
+        return { pattern: "BEAR_3C", side: "VENTE", label: "3 bougies VENTE" };
+      }
+      if (c1.close < c1.open && isHesitation && c3.close > c3.open && c3.close >= c1Mid && body3 >= body2 * 1.2 && volOk) {
+        return { pattern: "BULL_3C", side: "ACHAT", label: "3 bougies ACHAT" };
+      }
+      return { pattern: "NONE", side: null, label: "3 bougies: attente" };
+    }
+
+    function drawChart(candles, plan) {
+      const w = canvas.width, h = canvas.height, pad = 28;
+      ctx.clearRect(0, 0, w, h);
+      const view = candles.slice(-90);
+      const min = Math.min(...view.map(c => c.low), plan.sl, plan.tp, plan.entry);
+      const max = Math.max(...view.map(c => c.high), plan.sl, plan.tp, plan.entry);
+      const yOf = p => pad + (1 - (p - min) / Math.max(max - min, 1e-9)) * (h - pad * 2);
+      const stepX = (w - pad * 2) / view.length;
+
+      const drawLevel = (price, color, label) => {
+        if (!Number.isFinite(price)) return;
+        const y = yOf(price);
+        ctx.strokeStyle = color; ctx.setLineDash([5, 4]); ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(w - pad, y); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = color; ctx.font = "11px sans-serif"; ctx.fillText(`${label} ${price.toFixed(4)}`, pad + 4, y - 3);
+      };
+
+      drawLevel(plan.ma200, "#38bdf8", "MA200");
+      drawLevel(plan.ma800, "#f472b6", "MA800");
+      drawLevel(plan.poc, "#fbbf24", "POC");
+      drawLevel(plan.entry, "#e2e8f0", "POI");
+      drawLevel(plan.sl, "#f87171", "SL");
+      drawLevel(plan.tp, "#4ade80", "TP");
+
+      view.forEach((c, i) => {
+        const x = pad + i * stepX + stepX * 0.5;
+        const bull = c.close >= c.open;
+        ctx.strokeStyle = bull ? "#16a34a" : "#dc2626";
+        ctx.beginPath(); ctx.moveTo(x, yOf(c.low)); ctx.lineTo(x, yOf(c.high)); ctx.stroke();
+        const top = yOf(Math.max(c.open, c.close)), bot = yOf(Math.min(c.open, c.close));
+        ctx.fillStyle = bull ? "#16a34a" : "#dc2626";
+        ctx.fillRect(x - stepX * 0.32, top, Math.max(2, stepX * 0.64), Math.max(2, bot - top));
+      });
+    }
+
+    function analyze() {
+      if (!checkAccess()) return;
+      const symbol = marketEl.value, ltf = ltfEl.value;
+      const candles = buildCandles(symbol, ltf, 260);
+      const h4Candles = buildCandles(symbol, "H4", 260);
+      const closes = candles.map(c => c.close);
+      const last = closes.at(-1);
+      const ma200 = calcMA(closes, 200);
+      const ma800 = calcMA(closes, 800);
+      const poc = calcPOC(candles.slice(-120), 40);
+      const smc = detectSMC(candles);
+
+      const reqVol = Boolean(CFG.requireVolume);
+      const patLtf = detectThreeCandlePattern(candles, reqVol);
+      const patH4 = detectThreeCandlePattern(h4Candles, reqVol);
+
+      let trend = "RANGE", cls = "range", side = "ACHAT", poi = null, entry = poc, sl = poc * 0.996, tp = poc * 1.008;
+
+      if (smc.sweptLow || smc.structure === "CHOCH_BULL" || (last > ma200 && smc.structure === "BOS_BULL")) {
+        trend = "HAUSSIER"; cls = "bull"; side = "ACHAT";
+        poi = (smc.breaker?.type === "BULL_BB" && smc.breaker) ||
+              (smc.ifvg?.type === "BULL_IFVG" && smc.ifvg) ||
+              (smc.ob?.type === "BULL_OB" && smc.ob) ||
+              (smc.fvg?.type === "BULL_FVG" && smc.fvg) || null;
+        entry = poi ? (poi.price ?? poi.mid) : poc;
+        sl = poi?.invalid ?? Math.min(smc.lastSL, entry * 0.996);
+        tp = Math.max(smc.lastSH, entry + Math.abs(entry - sl) * 2);
+      } else if (smc.sweptHigh || smc.structure === "CHOCH_BEAR" || (last < ma200 && smc.structure === "BOS_BEAR")) {
+        trend = "BAISSIER"; cls = "bear"; side = "VENTE";
+        poi = (smc.breaker?.type === "BEAR_BB" && smc.breaker) ||
+              (smc.ifvg?.type === "BEAR_IFVG" && smc.ifvg) ||
+              (smc.ob?.type === "BEAR_OB" && smc.ob) ||
+              (smc.fvg?.type === "BEAR_FVG" && smc.fvg) || null;
+        entry = poi ? (poi.price ?? poi.mid) : poc;
+        sl = poi?.invalid ?? Math.max(smc.lastSH, entry * 1.004);
+        tp = Math.min(smc.lastSL, entry - Math.abs(sl - entry) * 2);
+      }
+
+      const poiName = poi ? poi.type : "POC";
+      const h4Note = patH4.side === side ? ` • H4 ${patH4.label}` : "";
+      const signalNote = (patLtf.side === side ? "✅ " : "⏳ ") + patLtf.label + h4Note;
+
+      const biasEl = document.getElementById("biasBadge");
+      biasEl.className = `badge ${cls}`;
+      biasEl.textContent = `${trend} • ${smc.structure} • ${poiName}`;
+
+      const plan = { side, entry, sl, tp, poc, ma200, ma800 };
+      drawChart(candles, plan);
+      document.getElementById("planText").textContent =
+        `${side} ${symbol} (${ltf}) | Zone: ${poiName} @ ${entry.toFixed(4)} | SL: ${sl.toFixed(4)} | TP: ${tp.toFixed(4)} | ${signalNote}`;
+    }
+
+    document.getElementById("refreshBtn").addEventListener("click", analyze);
+    marketEl.addEventListener("change", analyze);
+    ltfEl.addEventListener("change", analyze);
+    analyze();
+  </script>
+</body>
+</html>
